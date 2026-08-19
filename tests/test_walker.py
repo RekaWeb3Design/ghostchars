@@ -350,3 +350,117 @@ def test_missing_path_raises(tmp_path: Path):
 def test_duplicate_paths_are_yielded_once(fixtures: Path):
     results = walk(fixtures / "clean.py", fixtures / "clean.py")
     assert len(results) == 1
+
+
+# --- Staged files (SPEC section 4) -------------------------------------------
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+def commit(root: Path, message: str = "first") -> None:
+    """Commit what is staged, without depending on the user's git identity."""
+    git(
+        root,
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+
+
+def staged(cwd: Path) -> set[str]:
+    return {p.name for p in walker.staged_files(cwd)}
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_files_lists_what_is_staged(tmp_path: Path):
+    make_repo(tmp_path)
+    (tmp_path / "added.py").write_text("x\n", encoding="utf-8")
+    (tmp_path / "untracked.py").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", "added.py")
+    assert staged(tmp_path) == {"added.py"}
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_files_returns_absolute_paths_that_exist(tmp_path: Path):
+    make_repo(tmp_path)
+    (tmp_path / "added.py").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", "added.py")
+    (path,) = walker.staged_files(tmp_path)
+    assert path.is_absolute()
+    assert path.read_text(encoding="utf-8") == "x\n"
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_files_ignores_unstaged_changes(tmp_path: Path):
+    make_repo(tmp_path)
+    (tmp_path / "tracked.py").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", "tracked.py")
+    commit(tmp_path)
+    (tmp_path / "tracked.py").write_text("y\n", encoding="utf-8")
+    assert staged(tmp_path) == set()
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_files_excludes_a_staged_deletion(tmp_path: Path):
+    """--diff-filter=ACM: a deleted file has nothing left to scan."""
+    make_repo(tmp_path)
+    (tmp_path / "gone.py").write_text("x\n", encoding="utf-8")
+    (tmp_path / "kept.py").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", ".")
+    commit(tmp_path)
+    git(tmp_path, "rm", "-q", "gone.py")
+    (tmp_path / "kept.py").write_text("y\n", encoding="utf-8")
+    git(tmp_path, "add", "kept.py")
+    assert staged(tmp_path) == {"kept.py"}
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_files_is_empty_when_nothing_is_staged(tmp_path: Path):
+    make_repo(tmp_path)
+    (tmp_path / "untracked.py").write_text("x\n", encoding="utf-8")
+    assert walker.staged_files(tmp_path) == []
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_files_are_repository_wide_from_a_subdirectory(tmp_path: Path):
+    """git lists paths from the repository root, not the invocation directory."""
+    make_repo(tmp_path)
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (tmp_path / "root.py").write_text("x\n", encoding="utf-8")
+    (sub / "leaf.py").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", ".")
+    assert staged(sub) == {"root.py", "leaf.py"}
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_files_skips_a_staged_file_removed_from_the_worktree(tmp_path: Path):
+    """Staged as an addition, then deleted without staging the deletion."""
+    make_repo(tmp_path)
+    (tmp_path / "vanished.py").write_text("x\n", encoding="utf-8")
+    (tmp_path / "kept.py").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", ".")
+    (tmp_path / "vanished.py").unlink()
+    assert staged(tmp_path) == {"kept.py"}
+
+
+def test_staged_files_outside_a_repository_raises(tmp_path: Path):
+    with pytest.raises(walker.GitError) as error:
+        walker.staged_files(tmp_path)
+    assert "git repository" in str(error.value)
+
+
+def test_staged_files_raises_when_git_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(walker.shutil, "which", lambda _name: None)
+    with pytest.raises(walker.GitError) as error:
+        walker.staged_files(tmp_path)
+    assert "git is not on PATH" in str(error.value)

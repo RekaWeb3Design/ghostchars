@@ -7,6 +7,8 @@ flags of SPEC section 4.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -678,3 +680,89 @@ def test_fix_does_not_touch_a_file_it_has_nothing_to_change(fixable: Path, capsy
     before = path.stat().st_mtime_ns
     run(capsys, "fix", "clean.py")
     assert path.stat().st_mtime_ns == before
+
+
+# --- --staged (SPEC section 4) ------------------------------------------------
+
+HAS_GIT = shutil.which("git") is not None
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.fixture
+def staged_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repository with one staged finding and one unstaged one."""
+    git(tmp_path, "init", "-q")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "staged.py").write_text(BIDI, encoding="utf-8")
+    (tmp_path / "unstaged.py").write_text(NBSP, encoding="utf-8")
+    git(tmp_path, "add", "src/staged.py")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_scan_staged_reports_only_staged_files(staged_tree: Path, capsys):
+    code, out, _ = run(capsys, "scan", "--staged")
+    assert code == 1
+    assert "U+202E" in out
+    assert "unstaged.py" not in out
+    assert "1 file scanned" in out
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_scan_staged_exits_0_when_nothing_is_staged(staged_tree: Path, capsys):
+    git(staged_tree, "reset", "-q")
+    code, out, _ = run(capsys, "scan", "--staged")
+    assert code == 0
+    assert "no findings" in out
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_fix_staged_rewrites_only_staged_files(staged_tree: Path, capsys):
+    (staged_tree / "src" / "fixable.py").write_text(NBSP, encoding="utf-8")
+    git(staged_tree, "add", "src/fixable.py")
+    run(capsys, "fix", "--staged")
+    assert (staged_tree / "src" / "fixable.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert (staged_tree / "unstaged.py").read_text(encoding="utf-8") == NBSP
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_is_restricted_by_an_explicit_path(staged_tree: Path, capsys):
+    (staged_tree / "other.py").write_text(NBSP, encoding="utf-8")
+    git(staged_tree, "add", "other.py")
+    code, out, _ = run(capsys, "scan", "--staged", "src")
+    assert code == 1
+    assert "staged.py" in out
+    assert "other.py" not in out
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_still_honours_exclude(staged_tree: Path, capsys):
+    code, out, _ = run(capsys, "scan", "--staged", "--exclude", "**/staged.py")
+    assert code == 0
+    assert "U+202E" not in out
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_staged_from_a_subdirectory_stays_inside_it(
+    staged_tree: Path, capsys, monkeypatch
+):
+    (staged_tree / "root.py").write_text(NBSP, encoding="utf-8")
+    git(staged_tree, "add", "root.py")
+    monkeypatch.chdir(staged_tree / "src")
+    code, out, _ = run(capsys, "scan", "--staged")
+    assert code == 1
+    assert "root.py" not in out
+
+
+def test_staged_outside_a_git_repository_is_a_usage_error(
+    tmp_path: Path, capsys, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    code, _, err = run(capsys, "scan", "--staged")
+    assert code == 2
+    assert "git repository" in err
+    assert "Traceback" not in err

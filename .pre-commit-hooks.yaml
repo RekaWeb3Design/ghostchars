@@ -1,0 +1,15 @@
+# Hook definitions for https://pre-commit.com. See the README for the snippet
+# users add to their own .pre-commit-config.yaml.
+#
+# pre-commit passes the staged filenames, so the hook needs no --staged: it is
+# already looking at exactly the files being committed. `scan` never writes, and
+# its exit code decides whether the commit proceeds - errors and warnings block
+# it, notices do not (SPEC section 5).
+- id: ghostchars
+  name: ghostchars
+  description: Find invisible and deceptive Unicode characters in source files.
+  entry: ghostchars scan
+  language: python
+  # Text files only: images and archives would be skipped as binary anyway, and
+  # there is no reason to hand them over to be opened.
+  types: [text]

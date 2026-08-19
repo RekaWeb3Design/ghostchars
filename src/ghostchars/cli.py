@@ -36,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return _run(args, parser)
-    except config.ConfigError as exc:
+    except (config.ConfigError, walker.GitError) as exc:
         print(f"{_PROGRAM}: {exc}", file=sys.stderr)
         return EXIT_USAGE
     except FileNotFoundError as exc:
@@ -115,6 +115,14 @@ def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
         help="Machine-readable output on stdout.",
     )
     parser.add_argument(
+        "--staged",
+        action="store_true",
+        help=(
+            "Only process files staged in git. Any PATH given alongside it "
+            "narrows that set. Outside a git repository this is a usage error."
+        ),
+    )
+    parser.add_argument(
         "--include",
         action="append",
         default=[],
@@ -174,7 +182,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     characters_fixed = 0
     files_changed = 0
 
-    for result in walker.walk(args.paths, max_file_size=settings.max_file_size):
+    for result in walker.walk(_paths(args), max_file_size=settings.max_file_size):
         if not _selected(result.path, settings.include, settings.exclude):
             continue
         if isinstance(result, walker.SkippedFile):
@@ -213,6 +221,35 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     # SPEC section 5: notices are printed like anything else but never change
     # the exit code, so a report holding nothing but them still exits 0.
     return EXIT_FINDINGS if report.has_actionable_findings else EXIT_CLEAN
+
+
+def _paths(args: argparse.Namespace) -> list[str] | list[Path]:
+    """What to walk: the given paths, or the staged files within them.
+
+    ``--staged`` is a restriction, so a PATH given with it narrows the staged
+    set rather than being ignored - and the default PATH of `.` makes a run from
+    a subdirectory stay inside it, exactly as it does without the flag.
+    """
+    if not args.staged:
+        return list(args.paths)
+    return [path for path in walker.staged_files() if _under(path, args.paths)]
+
+
+def _under(path: Path, roots: Sequence[str]) -> bool:
+    """Is ``path`` one of ``roots``, or inside one of them?"""
+    target = _absolute(path)
+    for raw in roots:
+        root = _absolute(Path(raw))
+        if target == root or root in target.parents:
+            return True
+    return False
+
+
+def _absolute(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path.absolute()
 
 
 def _findings(

@@ -9,6 +9,7 @@ the run.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -21,10 +22,12 @@ __all__ = [
     "DEFAULT_MAX_FILE_SIZE",
     "SKIP_DIRECTORIES",
     "SKIP_FILES",
+    "GitError",
     "SkipReason",
     "SkippedFile",
     "TextFile",
     "WalkResult",
+    "staged_files",
     "walk",
 ]
 
@@ -91,6 +94,15 @@ BINARY_EXTENSIONS = frozenset(
         ".exe",
     }
 )
+
+
+class GitError(Exception):
+    """Git was needed and could not answer.
+
+    Only ``--staged`` raises this: everywhere else git is an optimisation and
+    its absence simply means nothing is ignored. SPEC section 5 makes it exit
+    code 2 - a request that cannot be honoured is a usage error, not a clean run.
+    """
 
 
 class SkipReason(Enum):
@@ -276,3 +288,33 @@ def _git(cwd: Path, *args: str, stdin: bytes | None = None) -> str | None:
     if completed.returncode not in (0, 1):
         return None  # not a repository, or git refused
     return completed.stdout.decode("utf-8", errors="replace")
+
+
+def staged_files(cwd: str | os.PathLike[str] | None = None) -> list[Path]:
+    """The files git reports as staged, as absolute paths (SPEC section 4).
+
+    ``git diff --cached --name-only --diff-filter=ACM``: added, copied and
+    modified. Deletions and renames-away are excluded because there is no file
+    left at that path to scan. Paths come back relative to the repository root,
+    so the list is repository-wide however deep ``cwd`` sits.
+
+    A staged path with nothing at it in the worktree - staged as an addition and
+    then deleted - is left out rather than reported as unreadable: the pre-commit
+    case must not fail on a file the user has already thrown away.
+
+    Raises ``GitError`` if ``cwd`` is not inside a git repository, or if git is
+    not installed.
+    """
+    here = Path.cwd() if cwd is None else Path(cwd)
+    if shutil.which("git") is None:
+        raise GitError("--staged needs git, and git is not on PATH")
+    repo = _repo_root(here)
+    if repo is None:
+        raise GitError(f"--staged needs a git repository: {here} is not inside one")
+    # -z on top of the documented command: NUL-separated output, so a filename
+    # with a quote, a newline or a non-ASCII byte in it survives the round trip.
+    output = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACM", "-z")
+    if output is None:
+        raise GitError(f"git could not list the staged files in {repo}")
+    paths = [repo / name for name in output.split("\0") if name]
+    return [path for path in paths if path.is_file()]
