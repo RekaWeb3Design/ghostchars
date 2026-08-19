@@ -23,6 +23,24 @@ def write(path: Path, text: str) -> Path:
     return path
 
 
+# --- The default allowlist ---------------------------------------------------
+
+
+def test_default_allowlist_is_immutable():
+    """A `Config` built without an allowlist must not hand out a mutable dict.
+
+    Two things are being held down at once. The field defaults to a shared
+    mapping proxy, so a caller who reaches into one config's `allow` cannot
+    affect every other config; and it reaches that state through a
+    `default_factory`, because Python 3.11 rejects an unhashable dataclass
+    default outright and the package would not import at all.
+    """
+    default = config.Config(root=Path.cwd()).allow
+    assert default == {}
+    with pytest.raises(TypeError):
+        default[NBSP] = ("docs/**",)  # type: ignore[index]
+
+
 # --- Discovery (SPEC section 6) ----------------------------------------------
 
 

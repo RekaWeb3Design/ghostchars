@@ -20,7 +20,7 @@ from __future__ import annotations
 import fnmatch
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 
@@ -66,6 +66,17 @@ _MAX_CODEPOINT = 0x10FFFF
 _NO_ALLOW: Mapping[int, tuple[str, ...]] = MappingProxyType({})
 
 
+def _no_allow() -> Mapping[int, tuple[str, ...]]:
+    """The empty allowlist, as a ``default_factory``.
+
+    Python 3.11's dataclasses reject *any* unhashable field default, a
+    mappingproxy included; 3.12 narrowed that check to list, dict and set. A
+    factory handing back the one shared proxy is accepted by both and keeps the
+    field immutable, which naming a plain `{}` here would not.
+    """
+    return _NO_ALLOW
+
+
 class ConfigError(Exception):
     """A config file that cannot be used. Always exit code 2, never a traceback.
 
@@ -89,7 +100,7 @@ class Config:
     exclude: tuple[str, ...] = ()
     max_file_size: int = DEFAULT_MAX_FILE_SIZE
     #: Codepoint to the globs it is permitted in.
-    allow: Mapping[int, tuple[str, ...]] = _NO_ALLOW
+    allow: Mapping[int, tuple[str, ...]] = field(default_factory=_no_allow)
 
     def allows(self, codepoint: int, path: Path) -> bool:
         """Whether ``codepoint`` is allowlisted for ``path``.
