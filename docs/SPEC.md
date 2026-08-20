@@ -1,6 +1,6 @@
 # ghostchars — Technical Specification
 
-Version 0.1 (draft). Status: **pending decisions in §9.**
+Version 0.1.0. Status: **implemented; the §9 decisions are made.**
 
 ## 1. Purpose
 
@@ -301,20 +301,32 @@ Line and column are 1-indexed, columns counted in Unicode codepoints.
 
 JSON output is a stable object with `version`, `findings[]`, and `summary`.
 
-## 9. Open questions — decide before implementation
+## 9. Decisions
 
-1. **Language.** Spec assumes Python (rationale: `pre-commit` is Python-native
-   and that is the main distribution channel). Node/`npx` would reach the
-   JS-developer audience more directly. Reversible now, expensive later.
-2. **`fix` default aggressiveness.** Current spec is deliberately conservative:
-   Class A and joiners are report-only. Alternative is fix-by-default with
-   `--safe` to opt out. Conservative is the right default for a tool that
-   rewrites source files, but it means `fix` alone will not produce a clean run.
-3. **Should `scan` exit 1 on warnings, or only on errors?** Current spec: any
-   `error` or `warning` exits 1; a `notice` never does. Teams adopting this on
-   an existing codebase may still want `--error-on error` to phase adoption in.
-   The `notice` severity of section 5 covers the case that actually bit us — a
-   whole repository of legitimate findings — so this is no longer urgent.
+The three questions this section carried are settled as of v0.1.0. They are
+kept here rather than deleted: each one is a fork the project can be pushed
+back to, and the reasoning is what makes pushing back a deliberate act.
+
+1. **Language: Python.** Chosen for the reason the question stated — the main
+   distribution channel is `pre-commit`, which is Python-native, and a
+   Python-native hook needs no extra toolchain in the repositories most likely
+   to adopt this. `requires-python = ">=3.11"` is a promise, not a target
+   floor: CI runs 3.11, 3.12 and 3.13 on Linux and Windows. The Node/`npx`
+   alternative was not taken and would now be a rewrite.
+2. **`fix` stays conservative.** Class A and the joiners remain report-only;
+   removing them requires `--fix-bidi` or `--fix-joiners` explicitly. The
+   acknowledged cost is real — `fix` alone does not produce a clean run on a
+   file containing bidi controls — and it is accepted. A tool that rewrites
+   source files in place should not delete the evidence of a possible attack,
+   or alter genuinely RTL content, because someone typed the default command.
+   The fix-by-default-with-`--safe` alternative was rejected.
+3. **Exit codes stay as section 5 specifies.** Any `error` or `warning` exits
+   1; a `notice` never does. The `notice` severity is what resolved this: the
+   case that made an `--error-on` flag look necessary was a repository full of
+   legitimate findings, and severities that do not fail a build answer it
+   without a flag. `--error-on` is therefore **not implemented in v0.1.0**, and
+   should only be added if a real adoption story needs it that `notice` cannot
+   cover.
 
 ## 10. Guarantees
 

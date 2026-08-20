@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ghostchars"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Find and remove invisible and deceptive Unicode characters from source files."
 readme = "README.md"
 requires-python = ">=3.11"
